@@ -1,5 +1,15 @@
-import React, { useState } from 'react';
-import { View, Text, Button, Alert, StyleSheet, SafeAreaView, ScrollView } from 'react-native';
+import { useRef, useState } from 'react';
+import {
+  View,
+  Text,
+  Button,
+  Alert,
+  StyleSheet,
+  SafeAreaView,
+  ScrollView,
+  Pressable,
+} from 'react-native';
+import type { ScrollViewInstance } from 'react-native';
 
 const questions = [
   "1. Ти, як правило, завжди буваєш всім задоволений?",
@@ -61,17 +71,37 @@ const questions = [
 
 export default function IndexScreen() {
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [score, setScore] = useState(0);
+  const questionTabsRef = useRef<ScrollViewInstance>(null);
+  const [answers, setAnswers] = useState<(number | null)[]>(() =>
+    Array(questions.length).fill(null),
+  );
+
+  const selectQuestion = (index: number) => {
+    setCurrentIndex(index);
+    questionTabsRef.current?.scrollTo({
+      x: Math.max(0, (index - 2) * 48),
+      animated: true,
+    });
+  };
 
   const handleAnswer = (points: number) => {
-    const newScore = score + points;
+    const nextAnswers = [...answers];
+    nextAnswers[currentIndex] = points;
+    setAnswers(nextAnswers);
 
     if (currentIndex < questions.length - 1) {
-      setScore(newScore);
-      setCurrentIndex(currentIndex + 1);
-    } else {
-      showResult(newScore);
+      selectQuestion(currentIndex + 1);
+      return;
     }
+
+    const unansweredIndex = nextAnswers.findIndex((answer) => answer === null);
+    if (unansweredIndex !== -1) {
+      selectQuestion(unansweredIndex);
+      Alert.alert('Ще є питання без відповіді', 'Перейдіть до них за допомогою вкладок.');
+      return;
+    }
+
+    showResult(nextAnswers.reduce<number>((total, answer) => total + (answer ?? 0), 0));
   };
 
   const showResult = (finalScore: number) => {
@@ -100,8 +130,8 @@ export default function IndexScreen() {
   };
 
   const resetTest = () => {
-    setScore(0);
-    setCurrentIndex(0);
+    setAnswers(Array(questions.length).fill(null));
+    selectQuestion(0);
   };
 
   return (
@@ -109,6 +139,36 @@ export default function IndexScreen() {
       <ScrollView contentContainerStyle={styles.scrollContent}>
         <Text style={styles.header}>Опитувальник Айзенка (EPI)</Text>
         <Text style={styles.counter}>Питання {currentIndex + 1} / {questions.length}</Text>
+
+        <ScrollView
+          ref={questionTabsRef}
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.questionTabs}
+          accessibilityLabel="Вкладки питань">
+          {questions.map((_, index) => {
+            const isSelected = currentIndex === index;
+            const isAnswered = answers[index] !== null;
+
+            return (
+              <Pressable
+                key={index}
+                onPress={() => selectQuestion(index)}
+                accessibilityRole="tab"
+                accessibilityLabel={`Питання ${index + 1}${isAnswered ? ', є відповідь' : ', без відповіді'}`}
+                accessibilityState={{ selected: isSelected }}
+                style={[
+                  styles.questionTab,
+                  isAnswered && styles.questionTabAnswered,
+                  isSelected && styles.questionTabActive,
+                ]}>
+                <Text style={[styles.questionTabText, isSelected && styles.questionTabTextActive]}>
+                  {index + 1}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
 
         <View style={styles.questionCard}>
           <Text style={styles.questionText}>{questions[currentIndex]}</Text>
@@ -153,6 +213,37 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginBottom: 30,
     color: '#666',
+  },
+  questionTabs: {
+    gap: 8,
+    paddingHorizontal: 2,
+    paddingBottom: 20,
+  },
+  questionTab: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#D0D0D0',
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  questionTabAnswered: {
+    borderColor: '#4CAF50',
+    backgroundColor: '#E8F5E9',
+  },
+  questionTabActive: {
+    borderColor: '#208AEF',
+    backgroundColor: '#208AEF',
+  },
+  questionTabText: {
+    color: '#555555',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  questionTabTextActive: {
+    color: '#FFFFFF',
   },
   questionCard: {
     backgroundColor: 'white',
