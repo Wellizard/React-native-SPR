@@ -1,4 +1,5 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   View,
   Text,
@@ -14,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import TodoForm, { PRIORITY_COLORS } from './TodoForm';
 
 const API_URL = 'https://dummyjson.com/todos?limit=10';
+const STORAGE_KEY = '@todo-list/tasks';
 
 // API не повертає час, тому підставляємо його за індексом (як на макеті)
 const TIMES = ['12 pm', '1 pm', '3 pm', '4 pm', '5 pm', '6 pm', '7 pm', '8 pm', '9 pm', '10 pm'];
@@ -63,22 +65,57 @@ const TodoItem = ({ item, onToggle }) => {
 export default function App() {
   const [todos, setTodos] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [hydrated, setHydrated] = useState(false);
+  const persistenceQueue = useRef(Promise.resolve());
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
   const [formVisible, setFormVisible] = useState(false);
 
-  const loadTodos = useCallback(async () => {
+  const loadTodos = useCallback(async ({ refresh = false } = {}) => {
     try {
       setError(null);
+
+      if (!refresh) {
+        const storedTodos = await AsyncStorage.getItem(STORAGE_KEY);
+        if (storedTodos !== null) {
+          try {
+            const parsedTodos = JSON.parse(storedTodos);
+            if (Array.isArray(parsedTodos)) {
+              setTodos(parsedTodos);
+              return;
+            }
+          } catch (storageError) {
+            console.warn('Saved tasks could not be read; loading defaults.', storageError);
+          }
+          await AsyncStorage.removeItem(STORAGE_KEY);
+        }
+      }
+
       const response = await fetch(API_URL);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const json = await response.json();
-      setTodos(json.todos.map(normalize));
+      const serverTodos = json.todos.map(normalize);
+
+      if (refresh) {
+        setTodos((currentTodos) => {
+          const localById = new Map(currentTodos.map((todo) => [todo.id, todo]));
+          const serverIds = new Set(serverTodos.map((todo) => todo.id));
+          const refreshedTodos = serverTodos.map((todo) => ({
+            ...todo,
+            ...localById.get(todo.id),
+          }));
+          const localOnlyTodos = currentTodos.filter((todo) => !serverIds.has(todo.id));
+          return [...refreshedTodos, ...localOnlyTodos];
+        });
+      } else {
+        setTodos(serverTodos);
+      }
     } catch (e) {
       setError('Не вдалося завантажити завдання');
     } finally {
       setLoading(false);
       setRefreshing(false);
+      setHydrated(true);
     }
   }, []);
 
@@ -86,13 +123,26 @@ export default function App() {
     loadTodos();
   }, [loadTodos]);
 
+  useEffect(() => {
+    if (!hydrated) return;
+
+    const serializedTodos = JSON.stringify(todos);
+    persistenceQueue.current = persistenceQueue.current
+      .catch(() => {})
+      .then(() => AsyncStorage.setItem(STORAGE_KEY, serializedTodos))
+      .catch((storageError) => {
+        console.warn('Tasks could not be saved to local storage.', storageError);
+      });
+  }, [hydrated, todos]);
+
   const onRefresh = () => {
     setRefreshing(true);
-    loadTodos();
+    loadTodos({ refresh: true });
   };
 
   // Додаємо нове завдання з форми на початок списку
   const addTodo = ({ title, date, priority, status }) => {
+    setError(null);
     setTodos((prev) => [
       { id: `local-${Date.now()}`, title, date, label: date, priority, status },
       ...prev,
@@ -122,10 +172,10 @@ export default function App() {
           <View style={styles.listWrap}>
             {loading ? (
               <ActivityIndicator size="large" color="#4A7BE0" style={{ marginTop: 40 }} />
-            ) : error ? (
+            ) : error && todos.length === 0 ? (
               <View style={styles.center}>
                 <Text style={styles.errorText}>{error}</Text>
-                <TouchableOpacity onPress={loadTodos} style={styles.retry}>
+                <TouchableOpacity onPress={() => loadTodos({ refresh: true })} style={styles.retry}>
                   <Text style={styles.retryText}>Спробувати ще</Text>
                 </TouchableOpacity>
               </View>
@@ -149,7 +199,11 @@ export default function App() {
             <Ionicons name="person-outline" size={22} color="#B5BCC9" />
           </View>
 
-          <TouchableOpacity style={styles.fab} activeOpacity={0.8} onPress={() => setFormVisible(true)}>
+          <TouchableOpacity
+            style={[styles.fab, loading && styles.fabDisabled]}
+            activeOpacity={0.8}
+            disabled={loading}
+            onPress={() => setFormVisible(true)}>
             <Ionicons name="add" size={34} color="#fff" />
           </TouchableOpacity>
         </View>
@@ -243,6 +297,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-around',
   },
+  fabDisabled: { opacity: 0.5 },
   fab: {
     position: 'absolute',
     bottom: 28,
